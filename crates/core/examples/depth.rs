@@ -76,9 +76,12 @@ fn main() {
         let repo = reference.as_deref().map(reference_repository).transpose()?;
         // The app's path: several workers, reads split by name (see depth::count_file).
         let shards = genecov_core::depth::shard_count(threads, &t, 1);
-        let (counters, _) =
-            count_file(&aln, threads, repo.as_ref(), &t, &[opt], shards, |_| Ok(()))?;
-        let c = &counters[0];
+        let counted = count_file(&aln, threads, repo.as_ref(), &t, &[opt], shards, |_| Ok(()))?;
+        // Parity needs every record: an unreadable one is an error here.
+        if let Some(g) = counted.gaps.first() {
+            return Err(g.reason.clone());
+        }
+        let c = &counted.counters[0];
         eprintln!(
             "records used {}, filtered {}, {shards} workers",
             c.n_used, c.n_filtered

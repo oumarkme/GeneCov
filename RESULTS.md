@@ -1,5 +1,23 @@
 # Results
 
+## 2026-12-17: Unreadable parts of a file are skipped; counted values stay exact
+
+A DRAGEN 4.3.6 exome CRAM (966 MB) made with the reference `hg38-alt_masked.cnv.graph.hla` stopped
+GeneCov v0.1.0 with a reference checksum error when read with our GRCh38 analysis-set FASTA. Their
+`@SQ` M5 checksums differ for 269 contigs, including chr9, chr13, chr16, chr21, and chrX, and 525
+CRAM contigs (HLA and others) are missing from the FASTA. GeneCov v0.2.0 skipped 7 slices with a
+checksum mismatch and the slices on missing contigs, and finished in 27 to 40 s with 12 to 16 threads.
+None of the 1,491 panel genes lay in a skipped part. All 20,150 exon rows equaled
+`samtools depth -a -Q 20 -q 20 -s --input-fmt-option ignore_md5=1` on the same file (mean depth and
+% ≥ 20x; depth does not depend on reference bases). With extra targets, *SOX1* and a BED region
+inside a skipped part (chr13:111.34 to 112.08 Mb) were marked "not counted", and *ARHGEF7* next to
+it was counted. A BAM cut after 300 MB gave *PCSK9* (before the cut) and marked *BRCA2* and *LDLR*
+"not counted".
+Command: `GeneCov run -i <cram> -r <fasta> -g <genes.txt> -t 16 -o run.tsv`.
+Caveat: overlap correction pairs reads by name only (as samtools does), so a read whose mate or
+other alignment was skipped can be counted differently from a complete file, also outside the
+marked parts; the Input QC warning says so.
+
 ## 2026-12-17: Parallel depth counting cuts run time from 73 s to 43 to 49 s, with exact parity
 
 On the same exome BAM (182 million records, 9.4 GB) with the 1,491-gene test panel, a full run took

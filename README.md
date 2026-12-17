@@ -7,7 +7,7 @@ Select coding exons itself and counts depth with the same rules as `samtools dep
 GeneCov is one program with a browser interface; it runs offline and keeps all data on your
 computer.
 
-Status: experimental. Version 0.1.0. License: GPL-3.0-or-later.
+Status: experimental. Version 0.2.0. License: GPL-3.0-or-later.
 
 ## Features
 
@@ -33,10 +33,10 @@ Download the file for your system from the
 
 | System | File |
 |---|---|
-| Windows, x64 | `GeneCov_v0.1.0_windows_x64.exe` |
-| Windows, ARM64 | `GeneCov_v0.1.0_windows_arm64.exe` |
-| macOS, Apple Silicon | `GeneCov_v0.1.0_macos_arm64.app.zip` |
-| Linux, x64 (command line) | `GeneCov_v0.1.0_linux_x64` |
+| Windows, x64 | `GeneCov_v0.2.0_windows_x64.exe` |
+| Windows, ARM64 | `GeneCov_v0.2.0_windows_arm64.exe` |
+| macOS, Apple Silicon | `GeneCov_v0.2.0_macos_arm64.app.zip` |
+| Linux, x64 (command line) | `GeneCov_v0.2.0_linux_x64` |
 
 The programs are not code-signed, so each system warns at the first start. Windows: select
 "More info", then "Run anyway". macOS: open the app once, then select **Open Anyway** in System
@@ -133,6 +133,17 @@ and pseudogene regions, such as *SMN1* and *SMN2*, where short reads cannot be p
 
 Text output (`-o name.tsv`) writes one file per sheet and has no row limit; Excel allows
 1,048,575 rows per sheet.
+
+### Damaged files and a mismatched reference
+
+A run always finishes. A file that cannot be opened is reported as an error for that sample, and
+the other samples are counted. When part of a file cannot be read, GeneCov skips that part and
+counts the rest. Examples are a CRAM slice whose reference sequence differs from the FASTA you
+chose, a contig the FASTA lacks, a damaged record, and a file cut short. Every gene, exon, and
+region that touches a skipped part is marked "not counted" and shows no statistics, rather than
+a false low depth. The Input QC sheet lists each reason and where it occurred. For complete
+results from such a CRAM, use the exact reference it was made with; its `@PG` header lines
+usually name it.
 
 ## Methods
 

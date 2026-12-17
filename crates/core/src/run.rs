@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::depth::{count_file, DepthCounter, DepthOptions};
+use crate::depth::{count_file, DepthCounter, DepthOptions, Gap, GapSet};
 use crate::input::{reference_repository, Alignment};
 use crate::qc::{self, QcReport};
 use crate::regions::{exon_range, hgvs_range, resolve_contig, GeneTarget, NotFound, RegionOptions};
@@ -90,6 +90,13 @@ pub struct SampleResult {
     pub region_contigs: Vec<String>,
     /// Targets on contigs this file does not have.
     pub missing_contigs: Vec<String>,
+    /// Per gene, exon, and region: `true` when part of it lies where records could not be read;
+    /// its statistics are then left empty.
+    pub gene_skipped: Vec<bool>,
+    pub exon_skipped: Vec<Vec<bool>>,
+    pub region_skipped: Vec<bool>,
+    /// One line per kind of unreadable record, with where it occurred.
+    pub skipped: Vec<String>,
     pub seconds: f64,
 }
 
@@ -141,8 +148,26 @@ pub fn run_sample(
         path: sample.path.clone(),
         ..Default::default()
     };
-    if let Err(e) = run_into(job, sample, progress, cancel, &mut res) {
-        res.error = Some(e);
+    // A panic in one sample must not end the run.
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        run_into(job, sample, progress, cancel, &mut res)
+    }));
+    match r {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => res.error = Some(e),
+        Err(p) => {
+            let why = p
+                .downcast_ref::<&str>()
+                .map(|s| s.to_string())
+                .or_else(|| p.downcast_ref::<String>().cloned())
+                .unwrap_or_default();
+            res = SampleResult {
+                label: sample.label.clone(),
+                path: sample.path.clone(),
+                error: Some(format!("GeneCov failed on this file: {why}")),
+                ..Default::default()
+            };
+        }
     }
     res.seconds = t0.elapsed().as_secs_f64();
     res
@@ -213,7 +238,7 @@ fn run_into(
         });
     }
     let shards = crate::depth::shard_count(job.threads, &targets, opts.len());
-    let (counters, counts) = count_file(
+    let counted = count_file(
         &aln,
         job.threads,
         repo.as_ref(),
@@ -233,20 +258,46 @@ fn run_into(
             Ok(())
         },
     )?;
-    let mut counters = counters.into_iter();
+    let gaps = GapSet::new(&counted.gaps);
+    res.skipped = describe_gaps(&counted.gaps, &contigs);
+    let counts = counted.counts;
+    let mut counters = counted.counters.into_iter();
     let depth = counters.next().ok_or("No depth was counted.")?.into_depth();
     let depth_any = counters.next().map(DepthCounter::into_depth);
     progress(1.0);
     let header = qc::header_info(&aln.header_text());
     res.qc = qc::assess(header, counts, &job.depth);
+    if !res.skipped.is_empty() {
+        res.qc.warnings.push(format!(
+            "Parts of the file could not be read and were skipped; genes, exons, and regions there \
+             are marked \"not counted\". Elsewhere, a read whose mate or other alignment was \
+             skipped is counted as if that record were absent. {}",
+            res.skipped.join(" ")
+        ));
+    }
+    let htid = |c: &str| contigs.iter().position(|x| x.0 == c).map(|t| t as i32);
+    let hits = |contig: &str, ivs: &[(i64, i64)]| -> bool {
+        !gaps.is_empty()
+            && htid(contig).is_some_and(|t| ivs.iter().any(|&(s, e)| gaps.hits(t, s, e)))
+    };
     let names = targets.contig_names();
     let tid_of = |c: &str| names.iter().position(|n| n == c);
     let mut buf = Vec::new();
     // All target bases.
     {
-        let all: Vec<u32> = targets.positions().map(|(_, _, k)| depth[k]).collect();
+        let all: Vec<u32> = targets
+            .positions()
+            .filter(|&(t, p, _)| gaps.is_empty() || !gaps.hits(t as i32, p, p + 1))
+            .map(|(_, _, k)| depth[k])
+            .collect();
         let mut all = all;
         res.overall = summarize(&mut all, &job.thresholds, job.pass);
+    }
+    if res.overall.is_none() && !res.skipped.is_empty() {
+        return Err(format!(
+            "No target base could be counted. {}",
+            res.skipped.join(" ")
+        ));
     }
     for (gi, g) in job.genes.iter().enumerate() {
         let contig = &res.gene_contigs[gi];
@@ -255,10 +306,17 @@ fn run_into(
         } else {
             tid_of(contig)
         };
+        let g_skip = hits(contig, &g.intervals);
+        let x_skip: Vec<bool> = g
+            .exons
+            .iter()
+            .map(|x| hits(contig, &[(x.start, x.end)]))
+            .collect();
+        let tid_g = if g_skip { None } else { tid };
         res.genes.push(stats_over(
             &targets,
             &depth,
-            tid,
+            tid_g,
             &g.intervals,
             job,
             &mut buf,
@@ -266,23 +324,39 @@ fn run_into(
         res.exons.push(
             g.exons
                 .iter()
-                .map(|x| stats_over(&targets, &depth, tid, &[(x.start, x.end)], job, &mut buf))
+                .zip(&x_skip)
+                .map(|(x, &k)| {
+                    let t = if k { None } else { tid };
+                    stats_over(&targets, &depth, t, &[(x.start, x.end)], job, &mut buf)
+                })
                 .collect(),
         );
         if let Some(d) = &depth_any {
             res.genes_any_mapq
-                .push(mean_over(&targets, d, tid, &g.intervals));
+                .push(mean_over(&targets, d, tid_g, &g.intervals));
             res.exons_any_mapq.push(
                 g.exons
                     .iter()
-                    .map(|x| mean_over(&targets, d, tid, &[(x.start, x.end)]))
+                    .zip(&x_skip)
+                    .map(|(x, &k)| {
+                        let t = if k { None } else { tid };
+                        mean_over(&targets, d, t, &[(x.start, x.end)])
+                    })
                     .collect(),
             );
         }
+        res.gene_skipped.push(g_skip);
+        res.exon_skipped.push(x_skip);
         let Some(tid) = tid else { continue };
         let mut pts = Vec::new();
+        let ht = htid(contig).unwrap_or(-1);
         for &(s, e) in &g.intervals {
-            targets.for_each_overlap(tid, s, e, |p, k| pts.push((p, depth[k])));
+            targets.for_each_overlap(tid, s, e, |p, k| {
+                // Low-coverage runs only where every record was read.
+                if gaps.is_empty() || !gaps.hits(ht, p, p + 1) {
+                    pts.push((p, depth[k]))
+                }
+            });
         }
         for run in low_runs(pts, job.pass.depth) {
             let (transcript, location, hgvs) = match &g.label {
@@ -308,7 +382,9 @@ fn run_into(
     }
     for (ri, r) in job.regions.iter().enumerate() {
         let contig = &res.region_contigs[ri];
-        let tid = if contig.is_empty() {
+        let skip = hits(contig, &[(r.start, r.end)]);
+        res.region_skipped.push(skip);
+        let tid = if contig.is_empty() || skip {
             None
         } else {
             tid_of(contig)
@@ -327,6 +403,49 @@ fn run_into(
         }
     }
     Ok(())
+}
+
+/// One line per reason: how many parts of the file were skipped and where (1-based, up to 3).
+fn describe_gaps(gaps: &[Gap], contigs: &[(String, u64)]) -> Vec<String> {
+    let mut reasons: Vec<(&str, usize, Vec<String>)> = Vec::new();
+    for g in gaps {
+        let i = match reasons.iter().position(|r| r.0 == g.reason) {
+            Some(i) => i,
+            None => {
+                reasons.push((&g.reason, 0, Vec::new()));
+                reasons.len() - 1
+            }
+        };
+        let r = &mut reasons[i];
+        r.1 += 1;
+        if r.2.len() < 3 {
+            let name = |t: i32| contigs.get(t as usize).map_or("end", |c| c.0.as_str());
+            let at = match g.range {
+                None => "unplaced reads".into(),
+                Some((a, b)) if a.0 == b.0 => format!("{}:{}-{}", name(a.0), a.1 + 1, b.1),
+                Some((a, b)) if b.0 == i32::MAX => {
+                    format!("{}:{} to the end", name(a.0.max(0)), a.1.max(0) + 1)
+                }
+                Some((a, b)) => format!(
+                    "{}:{} to {}:{}",
+                    name(a.0.max(0)),
+                    a.1.max(0) + 1,
+                    name(b.0),
+                    b.1
+                ),
+            };
+            if !r.2.contains(&at) {
+                r.2.push(at);
+            }
+        }
+    }
+    reasons
+        .into_iter()
+        .map(|(why, n, at)| {
+            let more = if n > at.len() { ", ..." } else { "" };
+            format!("{n} part(s): {why} (at {}{more}).", at.join(", "))
+        })
+        .collect()
 }
 
 /// Runs every sample in turn. `log` gets one line per event; `progress(sample, fraction)` the
@@ -348,8 +467,10 @@ pub fn run(
             Some(e) => log(format!("  {}: error: {e}", s.label)),
             None => {
                 let o = r.overall.as_ref();
+                let skipped = r.gene_skipped.iter().filter(|&&k| k).count()
+                    + r.region_skipped.iter().filter(|&&k| k).count();
                 log(format!(
-                    "  {}: mean depth {:.1}, {:.1}% of bases >= {}x, {:.0} s{}",
+                    "  {}: mean depth {:.1}, {:.1}% of bases >= {}x, {:.0} s{}{}",
                     s.label,
                     o.map_or(0.0, |o| o.mean),
                     o.map_or(0.0, |o| o.pct_pass),
@@ -359,6 +480,14 @@ pub fn run(
                         String::new()
                     } else {
                         format!(", {} input warning(s)", r.qc.warnings.len())
+                    },
+                    if r.skipped.is_empty() {
+                        String::new()
+                    } else {
+                        format!(
+                            ", {skipped} gene(s) or region(s) not counted (unreadable records: {})",
+                            r.skipped.join(" ")
+                        )
                     }
                 ));
             }

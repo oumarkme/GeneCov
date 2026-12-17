@@ -156,11 +156,12 @@ fn low_exons(r: &SampleResult, g: &crate::regions::GeneTarget, gi: usize) -> Str
 
 /// Across samples: `exon 1: 3/20 samples, up to 30 bp; ...`.
 fn low_exons_all(good: &[&SampleResult], g: &crate::regions::GeneTarget, gi: usize) -> String {
-    let n = good.len();
     g.exons
         .iter()
         .enumerate()
         .filter_map(|(xi, x)| {
+            // Samples where this exon was counted.
+            let n = good.iter().filter(|r| r.exons[gi][xi].is_some()).count();
             let low: Vec<usize> = good
                 .iter()
                 .filter_map(|r| r.exons[gi][xi].as_ref())
@@ -177,6 +178,9 @@ fn low_exons_all(good: &[&SampleResult], g: &crate::regions::GeneTarget, gi: usi
         .collect::<Vec<_>>()
         .join("; ")
 }
+
+/// Note for a row whose records could not all be read.
+const NOT_COUNTED: &str = "not counted: records here could not be read (see Input QC)";
 
 /// Statistics cells; `why` explains an empty row.
 fn stat_cells(st: Option<&Stats>, job: &Job) -> Vec<Cell> {
@@ -348,7 +352,11 @@ pub fn tables(job: &Job, results: &[SampleResult], app_version: &str) -> Vec<Tab
                         .join(", ")),
                 ];
                 let st = r.genes[gi].as_ref();
-                row.extend(stat_cells(st, job));
+                if r.gene_skipped.get(gi) == Some(&true) {
+                    row.extend(stat_cells_or(st, job, NOT_COUNTED));
+                } else {
+                    row.extend(stat_cells(st, job));
+                }
                 row.push(st.map_or(Cell::Empty, |x| i(x.low_bases)));
                 row.extend(extra_cells(
                     job,
@@ -465,7 +473,11 @@ pub fn tables(job: &Job, results: &[SampleResult], app_version: &str) -> Vec<Tab
                         i(x.end),
                     ];
                     let st = r.exons[gi][xi].as_ref();
-                    row.extend(stat_cells(st, job));
+                    if r.exon_skipped.get(gi).and_then(|v| v.get(xi)) == Some(&true) {
+                        row.extend(stat_cells_or(st, job, NOT_COUNTED));
+                    } else {
+                        row.extend(stat_cells(st, job));
+                    }
                     row.extend(extra_cells(
                         job,
                         &g.gene().contig,
@@ -634,6 +646,8 @@ pub fn tables(job: &Job, results: &[SampleResult], app_version: &str) -> Vec<Tab
                 ];
                 let why = if r.region_contigs[ri].is_empty() {
                     "contig not in file"
+                } else if r.region_skipped.get(ri) == Some(&true) {
+                    NOT_COUNTED
                 } else {
                     "no bases (empty region, or outside the contig)"
                 };

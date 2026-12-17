@@ -347,8 +347,8 @@ pub fn count_file<'t>(
     opts: &[DepthOptions],
     shards: usize,
     mut on_batch: impl FnMut(&crate::input::RecBatch) -> Result<(), String>,
-) -> Result<(Vec<DepthCounter<'t>>, crate::qc::ReadCounts), String> {
-    use crate::input::{RecBatch, Scratch};
+) -> Result<Counted<'t>, String> {
+    use crate::input::{RecBatch, Scratch, Skip, Span};
     use crate::qc::ReadCounts;
     use std::sync::mpsc::sync_channel;
     use std::sync::Arc;
@@ -362,29 +362,63 @@ pub fn count_file<'t>(
             let (tx, rx) = sync_channel::<Arc<RecBatch>>(8);
             txs.push(tx);
             workers.push(sc.spawn(
-                move || -> Result<(Vec<DepthCounter<'t>>, ReadCounts), String> {
+                move || -> Result<(Vec<DepthCounter<'t>>, ReadCounts, Vec<Skip>, i64), String> {
                     let mut cs: Vec<DepthCounter<'t>> = opts
                         .iter()
                         .map(|o| DepthCounter::new(targets, o.clone()))
                         .collect();
                     let mut qc = ReadCounts::default();
                     let mut s = Scratch::default();
+                    let mut bad = Vec::new();
+                    let mut longest = 0i64;
                     for b in rx {
                         b.for_each_selected(
                             &mut s,
                             |i, f, n| shard_of(i, f, n, by_name, shards) == me,
                             |r| {
                                 qc.observe(r);
+                                longest = longest.max(ref_len(r));
                                 cs.iter_mut().try_for_each(|c| c.push(r))
                             },
+                            |k| bad.push(k),
                         )?;
                     }
-                    Ok((cs, qc))
+                    Ok((cs, qc, bad, longest))
                 },
             ));
         }
         let mut last = (-1i32, -1i64);
+        // Gap ranges are where skipped records start; `true` marks a range whose end still needs
+        // the reach of the longest alignment, added once all records are read.
+        let mut gaps: Vec<(Gap, bool)> = Vec::new();
+        // Skips with no known span wait for the next record to bound them.
+        let mut open: Vec<((i32, i64), String)> = Vec::new();
         let read = aln.for_each_batch(threads, reference, |b| {
+            if !b.is_empty() {
+                let (tid, pos) = b.position(0);
+                for (from, reason) in open.drain(..) {
+                    let to = if tid >= 0 { (tid, pos) } else { END };
+                    let range = Some((from, to));
+                    gaps.push((Gap { range, reason }, tid >= 0));
+                }
+            }
+            for k in b.skips() {
+                let reason = k.reason.clone();
+                match k.span {
+                    Span::At(t, s, e) => {
+                        let range = Some(((t, s), (t, e)));
+                        gaps.push((Gap { range, reason }, true))
+                    }
+                    Span::Unplaced => gaps.push((
+                        Gap {
+                            range: None,
+                            reason,
+                        },
+                        false,
+                    )),
+                    Span::Unknown => open.push((last, reason)),
+                }
+            }
             for i in 0..b.len() {
                 let (tid, pos) = b.position(i);
                 if tid >= 0 {
@@ -407,15 +441,33 @@ pub fn count_file<'t>(
         // A worker error explains a failed send, so it comes first.
         let mut merged: Option<(Vec<DepthCounter<'t>>, ReadCounts)> = None;
         let mut first_err: Option<String> = None;
+        let mut longest = 0i64;
         for w in workers {
             match w.join().map_err(|_| "A depth worker failed.".to_string())? {
-                Ok((cs, qc)) => match merged.as_mut() {
-                    None => merged = Some((cs, qc)),
-                    Some((m, mq)) => {
-                        m.iter_mut().zip(&cs).for_each(|(a, b)| a.merge(b));
-                        mq.merge(&qc);
+                Ok((cs, qc, bad, long)) => {
+                    longest = longest.max(long);
+                    for k in bad {
+                        let range = match k.span {
+                            Span::At(t, s, e) => Some(((t, s), (t, e))),
+                            _ => None,
+                        };
+                        let reach = range.is_some();
+                        gaps.push((
+                            Gap {
+                                range,
+                                reason: k.reason,
+                            },
+                            reach,
+                        ));
                     }
-                },
+                    match merged.as_mut() {
+                        None => merged = Some((cs, qc)),
+                        Some((m, mq)) => {
+                            m.iter_mut().zip(&cs).for_each(|(a, b)| a.merge(b));
+                            mq.merge(&qc);
+                        }
+                    }
+                }
                 Err(e) => {
                     first_err.get_or_insert(e);
                 }
@@ -424,9 +476,101 @@ pub fn count_file<'t>(
         if let Some(e) = first_err {
             return Err(e);
         }
-        read?;
-        merged.ok_or_else(|| "No depth was counted.".to_string())
+        if let Some(why) = read? {
+            open.push((
+                last,
+                format!("the file could not be read past this point: {why}"),
+            ));
+        }
+        for (from, reason) in open {
+            gaps.push((
+                Gap {
+                    range: Some((from, END)),
+                    reason,
+                },
+                false,
+            ));
+        }
+        // A skipped record can cover as many bases as the longest alignment read, at least 10 kb.
+        let reach = longest.max(MIN_REACH);
+        let gaps = gaps
+            .into_iter()
+            .map(|(mut g, extend)| {
+                if let (true, Some((_, to))) = (extend, g.range.as_mut()) {
+                    to.1 = to.1.saturating_add(reach);
+                }
+                g
+            })
+            .collect();
+        let (counters, counts) = merged.ok_or_else(|| "No depth was counted.".to_string())?;
+        Ok(Counted {
+            counters,
+            counts,
+            gaps,
+        })
     })
+}
+
+/// Least reach assumed for a skipped record past where it starts.
+const MIN_REACH: i64 = 10_000;
+
+/// Reference bases an alignment covers.
+fn ref_len(r: &Read) -> i64 {
+    r.cigar
+        .iter()
+        .filter(|c| matches!(c.0, op::M | op::D | op::N | op::EQ | op::X))
+        .map(|c| c.1 as i64)
+        .sum()
+}
+/// Past every contig.
+const END: (i32, i64) = (i32::MAX, i64::MAX);
+
+/// Part of the genome where records could not be read, so depth there is incomplete.
+#[derive(Clone, Debug)]
+pub struct Gap {
+    /// `(reference ID, 0-based position)` from (inclusive) and to (exclusive); `None` for records
+    /// not placed on the genome, which add no depth.
+    pub range: Option<((i32, i64), (i32, i64))>,
+    pub reason: String,
+}
+
+/// What [`count_file`] returns.
+pub struct Counted<'t> {
+    pub counters: Vec<DepthCounter<'t>>,
+    pub counts: crate::qc::ReadCounts,
+    pub gaps: Vec<Gap>,
+}
+
+/// Merged gap ranges, to test targets against.
+#[derive(Default)]
+pub struct GapSet(Vec<((i32, i64), (i32, i64))>);
+
+impl GapSet {
+    pub fn new(gaps: &[Gap]) -> GapSet {
+        let mut v: Vec<_> = gaps.iter().filter_map(|g| g.range).collect();
+        v.sort();
+        let mut out: Vec<((i32, i64), (i32, i64))> = Vec::new();
+        for (a, b) in v {
+            match out.last_mut() {
+                Some(l) if a <= l.1 => l.1 = l.1.max(b),
+                _ => out.push((a, b)),
+            }
+        }
+        GapSet(out)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Whether bases `[s, e)` of reference `tid` touch a gap.
+    pub fn hits(&self, tid: i32, s: i64, e: i64) -> bool {
+        if e <= s {
+            return false;
+        }
+        let i = self.0.partition_point(|r| r.1 <= (tid, s));
+        self.0.get(i).is_some_and(|r| r.0 <= (tid, e - 1))
+    }
 }
 
 fn check_ops(r: &Read) -> Result<(), String> {
@@ -443,6 +587,31 @@ fn unsupported(o: u8) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gaps_merge_and_hit_targets() {
+        let g = |a, b, reason: &str| Gap {
+            range: Some((a, b)),
+            reason: reason.into(),
+        };
+        let set = GapSet::new(&[
+            g((0, 100), (0, 200), "x"),
+            g((0, 150), (0, 300), "x"),
+            g((2, 50), END, "cut"),
+            Gap {
+                range: None,
+                reason: "unplaced".into(),
+            },
+        ]);
+        assert_eq!(set.0, vec![((0, 100), (0, 300)), ((2, 50), END)]);
+        assert!(set.hits(0, 290, 400));
+        assert!(!set.hits(0, 300, 400)); // `to` is exclusive
+        assert!(!set.hits(0, 0, 100)); // ends just before
+        assert!(set.hits(0, 0, 101));
+        assert!(!set.hits(1, 0, 1_000_000)); // contig between the gaps
+        assert!(set.hits(5, 0, 1)); // after a cut-short file
+        assert!(!set.hits(0, 150, 150)); // empty interval
+    }
     use crate::targets::Targets;
 
     fn read<'a>(pos: i64, cigar: &'a [(u8, u32)], qual: &'a [u8]) -> Read<'a> {

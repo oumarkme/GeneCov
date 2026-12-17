@@ -103,16 +103,24 @@ impl Alignment {
         mut f: impl FnMut(&Read) -> Result<(), String>,
     ) -> Result<(), String> {
         let mut s = Scratch::default();
-        self.for_each_batch(threads, reference, |b| b.for_each(&mut s, |_, r| f(r)))
+        let stop = self.for_each_batch(threads, reference, |b| {
+            if let Some(k) = b.skips().first() {
+                return Err(k.reason.clone());
+            }
+            b.for_each(&mut s, |_, r| f(r))
+        })?;
+        stop.map_or(Ok(()), Err)
     }
 
     /// Calls `f` on batches of records in file order. A batch can be shared with other threads.
+    /// Returns `Some(reason)` when the file cannot be read past some point (damaged or cut short):
+    /// every record before that point has reached `f`. An error from `f` ends the reading.
     pub fn for_each_batch(
         &self,
         threads: usize,
         reference: Option<&fasta::Repository>,
         mut f: impl FnMut(Arc<RecBatch>) -> Result<(), String>,
-    ) -> Result<(), String> {
+    ) -> Result<Option<String>, String> {
         let ctx = |e: io::Error| format!("Error reading {}: {e}", self.path.display());
         match self.format {
             Format::Bam => {
@@ -132,9 +140,16 @@ impl Alignment {
                     buf.append(&mut carry);
                     // Copy straight from the decompressed blocks (no zero-filled buffer).
                     let mut eof = false;
+                    let mut stop: Option<String> = None;
                     buf.reserve(want.saturating_sub(buf.len()));
                     while buf.len() < want {
-                        let data = src.fill_buf().map_err(ctx)?;
+                        let data = match src.fill_buf() {
+                            Ok(d) => d,
+                            Err(e) => {
+                                stop = Some(ctx(e));
+                                break;
+                            }
+                        };
                         if data.is_empty() {
                             eof = true;
                             break;
@@ -148,10 +163,11 @@ impl Alignment {
                     while at + 4 <= buf.len() {
                         let size = u32::from_le_bytes(buf[at..at + 4].try_into().unwrap()) as usize;
                         if !(32..=i32::MAX as usize).contains(&size) {
-                            return Err(format!(
+                            stop = Some(format!(
                                 "Error reading {}: a BAM record has an invalid length.",
                                 self.path.display()
                             ));
+                            break;
                         }
                         if at + 4 + size > buf.len() {
                             break;
@@ -161,15 +177,26 @@ impl Alignment {
                     }
                     carry.extend_from_slice(&buf[at..]);
                     buf.truncate(at);
+                    if stop.is_some() {
+                        // Hand over the whole records read so far, then stop.
+                        if !offs.is_empty() {
+                            f(Arc::new(RecBatch::Bam {
+                                buf,
+                                offs,
+                                pool: Arc::clone(&pool),
+                            }))?;
+                        }
+                        return Ok(stop);
+                    }
                     if offs.is_empty() {
                         if eof {
                             if carry.is_empty() {
-                                return Ok(());
+                                return Ok(None);
                             }
-                            return Err(format!(
+                            return Ok(Some(format!(
                                 "Error reading {}: the file ends inside a record.",
                                 self.path.display()
-                            ));
+                            )));
                         }
                         // One record longer than the chunk: read until it is whole.
                         want = carry.len().max(want) * 2;
@@ -182,7 +209,7 @@ impl Alignment {
                         pool: Arc::clone(&pool),
                     }))?;
                     if eof && carry.is_empty() {
-                        return Ok(());
+                        return Ok(None);
                     }
                 }
             }
@@ -236,6 +263,14 @@ impl RecBatch {
         self.len() == 0
     }
 
+    /// Records of this batch that could not be read (CRAM slices).
+    pub fn skips(&self) -> &[Skip] {
+        match self {
+            RecBatch::Bam { .. } => &[],
+            RecBatch::Cram(b) => &b.skips,
+        }
+    }
+
     /// Reference ID and 0-based position of record `i` (-1 when unmapped).
     pub fn position(&self, i: usize) -> (i32, i64) {
         match self {
@@ -248,21 +283,33 @@ impl RecBatch {
     }
 
     /// As [`RecBatch::for_each`], but decodes only the records for which `select(index, flag,
-    /// name)` is true.
+    /// name)` is true. A damaged BAM record goes to `bad` instead.
     pub fn for_each_selected(
         &self,
         s: &mut Scratch,
         select: impl Fn(usize, u16, &[u8]) -> bool,
         mut f: impl FnMut(&Read) -> Result<(), String>,
+        mut bad: impl FnMut(Skip),
     ) -> Result<(), String> {
         match self {
             RecBatch::Bam { buf, offs, .. } => {
                 for (i, &o) in offs.iter().enumerate() {
                     let rec = record_bytes(buf, o);
-                    if !select(i, u16_at(rec, 14), raw_name(rec)?) {
+                    if !select(i, u16_at(rec, 14), raw_name(rec).unwrap_or(b"")) {
                         continue;
                     }
-                    f(&s.raw_view(rec)?)?;
+                    match s.raw_view(rec) {
+                        Ok(r) => f(&r)?,
+                        Err(e) => {
+                            let (tid, pos) = (i32_at(rec, 0), i32_at(rec, 4) as i64);
+                            let span = if tid >= 0 && pos >= 0 {
+                                Span::At(tid, pos, pos)
+                            } else {
+                                Span::Unplaced
+                            };
+                            bad(Skip::new(span, &e));
+                        }
+                    }
                 }
             }
             RecBatch::Cram(b) => {
@@ -305,7 +352,7 @@ impl Alignment {
         threads: usize,
         repo: &fasta::Repository,
         f: &mut impl FnMut(Batch) -> Result<(), String>,
-    ) -> Result<(), String> {
+    ) -> Result<Option<String>, String> {
         use std::collections::BTreeMap;
         use std::sync::mpsc::sync_channel;
 
@@ -316,9 +363,10 @@ impl Alignment {
         reader.read_header().map_err(ctx)?;
         let (work_tx, work_rx) = sync_channel::<(usize, cram::io::reader::Container)>(threads * 2);
         let work_rx = Arc::new(Mutex::new(work_rx));
-        let (res_tx, res_rx) = sync_channel::<(usize, io::Result<Batch>)>(threads * 2);
+        let (res_tx, res_rx) = sync_channel::<(usize, Batch)>(threads * 2);
         let header = &self.header;
-        std::thread::scope(move |sc| -> Result<(), String> {
+        quiet_decoder_panics();
+        std::thread::scope(move |sc| -> Result<Option<String>, String> {
             let producer = sc.spawn(move || -> io::Result<usize> {
                 let mut n = 0;
                 loop {
@@ -351,24 +399,25 @@ impl Alignment {
             let mut pending: BTreeMap<usize, Batch> = BTreeMap::new();
             let mut next = 0usize;
             for (i, b) in res_rx.iter() {
-                pending.insert(i, b.map_err(ctx)?);
+                pending.insert(i, b);
                 while let Some(b) = pending.remove(&next) {
                     f(b)?;
                     next += 1;
                 }
             }
-            let n = producer
-                .join()
-                .map_err(|_| "The CRAM reader thread failed.".to_string())?
-                .map_err(ctx)?;
+            let n = match producer.join() {
+                Ok(Ok(n)) => n,
+                Ok(Err(e)) => return Ok(Some(ctx(e))),
+                Err(_) => return Ok(Some("The CRAM reader thread failed.".into())),
+            };
             if next != n || !pending.is_empty() {
-                return Err(format!(
+                return Ok(Some(format!(
                     "Error reading {}: {} of {n} containers decoded.",
                     self.path.display(),
                     next
-                ));
+                )));
             }
-            Ok(())
+            Ok(None)
         })
     }
 }
@@ -380,6 +429,63 @@ pub struct Batch {
     names: Vec<u8>,
     cigars: Vec<(u8, u32)>,
     quals: Vec<u8>,
+    skips: Vec<Skip>,
+}
+
+/// Where records that could not be read lie on the genome.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Span {
+    /// Reference ID, 0-based start, end (exclusive) of where the skipped records start; their
+    /// alignments can reach further (see `depth::count_file`).
+    At(i32, i64, i64),
+    /// Not placed on the genome: the records add no depth.
+    Unplaced,
+    /// Somewhere between the records before and after them in the file.
+    Unknown,
+}
+
+/// Records that could not be read and were left out.
+#[derive(Clone, Debug)]
+pub struct Skip {
+    pub span: Span,
+    pub reason: String,
+}
+
+impl Skip {
+    fn new(span: Span, why: &str) -> Skip {
+        let reason = if why.contains("reference sequence checksum mismatch") {
+            "the reference FASTA does not match the reference this CRAM was made with \
+             (sequence checksum differs)"
+                .to_string()
+        } else if why.contains("invalid slice reference sequence name")
+            || why.contains("invalid reference sequence name")
+        {
+            "the reference FASTA lacks sequences this CRAM needs (such as HLA or decoy contigs)"
+                .to_string()
+        } else {
+            why.to_string()
+        };
+        Skip { span, reason }
+    }
+}
+
+thread_local! {
+    /// Set while a CRAM slice is decoded: a panic there is caught and reported as a skip.
+    static QUIET: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Silences the panic message of a decoder panic that [`decode_container`] catches; other
+/// panics print as before.
+fn quiet_decoder_panics() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let prev = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            if !QUIET.with(|q| q.get()) {
+                prev(info)
+            }
+        }));
+    });
 }
 
 struct Packed {
@@ -412,54 +518,95 @@ impl Batch {
     }
 }
 
+/// Decodes one container. A slice that fails (for example, a reference that does not match the
+/// one the CRAM was made with) is left out and listed in `skips`; the other slices are kept.
 fn decode_container(
     c: &cram::io::reader::Container,
     header: &sam::Header,
     repo: &fasta::Repository,
-) -> io::Result<Batch> {
-    use noodles::sam::alignment::Record as _;
+) -> Batch {
     let mut b = Batch::default();
-    let ch = c.compression_header()?;
-    for slice in c.slices() {
-        let slice = slice?;
-        let (core, ext) = slice.decode_blocks()?;
-        let records = slice.records(repo.clone(), header, &ch, &core, &ext)?;
-        for rec in &records {
-            let n0 = b.names.len();
-            b.names
-                .extend_from_slice(rec.name().map_or(b"*".as_slice(), |n| n.as_ref()));
-            let c0 = b.cigars.len();
-            for o in rec.cigar().iter() {
-                let o = o?;
-                b.cigars.push((code(o.kind()), o.len() as u32));
-            }
-            let l_qseq = rec.sequence().len();
-            let q0 = b.quals.len();
-            for q in rec.quality_scores().iter() {
-                b.quals.push(q?);
-            }
-            // Qualities not stored are QUAL `*`: htslib fills 0xFF.
-            if b.quals.len() == q0 {
-                b.quals.resize(q0 + l_qseq, 0xFF);
-            }
-            let pos = |p: Option<io::Result<noodles::core::Position>>| -> io::Result<i64> {
-                Ok(p.transpose()?.map_or(-1, |p| usize::from(p) as i64 - 1))
-            };
-            b.reads.push(Packed {
-                tid: opt_id(rec.reference_sequence_id(header))?,
-                pos: pos(rec.alignment_start())?,
-                flag: rec.flags()?.bits(),
-                mapq: rec.mapping_quality().transpose()?.map_or(255, u8::from),
-                mtid: opt_id(rec.mate_reference_sequence_id(header))?,
-                mpos: pos(rec.mate_alignment_start())?,
-                name: (n0, b.names.len()),
-                cigar: (c0, b.cigars.len()),
-                qual: (q0, b.quals.len()),
-                l_qseq,
-            });
+    // noodles keeps the container's span private: a failed slice is placed between the readable
+    // records around it (see `depth::count_file`), or nowhere if the container is unmapped.
+    let span = if c.header().reference_sequence_context() == Default::default() {
+        Span::Unplaced
+    } else {
+        Span::Unknown
+    };
+    let ch = match c.compression_header() {
+        Ok(ch) => ch,
+        Err(e) => {
+            b.skips.push(Skip::new(span, &e.to_string()));
+            return b;
         }
+    };
+    for slice in c.slices() {
+        let slice = match slice {
+            Ok(x) => x,
+            Err(e) => {
+                b.skips.push(Skip::new(span, &e.to_string()));
+                break;
+            }
+        };
+        let mark = (b.reads.len(), b.names.len(), b.cigars.len(), b.quals.len());
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> io::Result<()> {
+            QUIET.with(|q| q.set(true));
+            use noodles::sam::alignment::Record as _;
+            let (core, ext) = slice.decode_blocks()?;
+            let records = slice.records(repo.clone(), header, &ch, &core, &ext)?;
+            for rec in &records {
+                let n0 = b.names.len();
+                b.names
+                    .extend_from_slice(rec.name().map_or(b"*".as_slice(), |n| n.as_ref()));
+                let c0 = b.cigars.len();
+                for o in rec.cigar().iter() {
+                    let o = o?;
+                    b.cigars.push((code(o.kind()), o.len() as u32));
+                }
+                let l_qseq = rec.sequence().len();
+                let q0 = b.quals.len();
+                for q in rec.quality_scores().iter() {
+                    b.quals.push(q?);
+                }
+                // Qualities not stored are QUAL `*`: htslib fills 0xFF.
+                if b.quals.len() == q0 {
+                    b.quals.resize(q0 + l_qseq, 0xFF);
+                }
+                let pos = |p: Option<io::Result<noodles::core::Position>>| -> io::Result<i64> {
+                    Ok(p.transpose()?.map_or(-1, |p| usize::from(p) as i64 - 1))
+                };
+                b.reads.push(Packed {
+                    tid: opt_id(rec.reference_sequence_id(header))?,
+                    pos: pos(rec.alignment_start())?,
+                    flag: rec.flags()?.bits(),
+                    mapq: rec.mapping_quality().transpose()?.map_or(255, u8::from),
+                    mtid: opt_id(rec.mate_reference_sequence_id(header))?,
+                    mpos: pos(rec.mate_alignment_start())?,
+                    name: (n0, b.names.len()),
+                    cigar: (c0, b.cigars.len()),
+                    qual: (q0, b.quals.len()),
+                    l_qseq,
+                });
+            }
+            Ok(())
+        }));
+        QUIET.with(|q| q.set(false));
+        let why = match r {
+            Ok(Ok(())) => continue,
+            Ok(Err(e)) => e.to_string(),
+            Err(p) => p
+                .downcast_ref::<&str>()
+                .map(|s| s.to_string())
+                .or_else(|| p.downcast_ref::<String>().cloned())
+                .unwrap_or_else(|| "the decoder failed".into()),
+        };
+        b.reads.truncate(mark.0);
+        b.names.truncate(mark.1);
+        b.cigars.truncate(mark.2);
+        b.quals.truncate(mark.3);
+        b.skips.push(Skip::new(span, &why));
     }
-    Ok(b)
+    b
 }
 
 /// Bytes of the record at `o` (after its 4-byte length).
