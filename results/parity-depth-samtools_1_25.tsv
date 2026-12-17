@@ -1,0 +1,5 @@
+dataset	files	option_sets	comparisons	positions	differing_positions	samtools_s	genecov_s
+real_wes_bam	20	6 per file; 42 on one file	162	601196418	0	20056	9028
+real_wes_cram	5	6 per file; 42 on one file	72	267198408	0	7717	4987
+cram_lossy_names_chr19	1	6	6	986958	0	NA	NA
+fuzz_sam_bam_cram	200	42	8400	18062856	0	NA	NA

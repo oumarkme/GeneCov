@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GeneCov</title>
+<meta name="description" content="Read depth of genes and exons in BAM or CRAM files, with the rules of samtools depth, written to Excel. One program, offline.">
+<style>
+  :root { --accent: #0072B2; --ink: #1d2733; --muted: #5b6673; --line: #dde3ea; --bg: #f7f9fb; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 16px/1.6 system-ui, -apple-system, "Segoe UI", "Noto Sans", sans-serif; color: var(--ink); background: #fff; }
+  header { background: var(--bg); border-bottom: 1px solid var(--line); }
+  .wrap { max-width: 860px; margin: 0 auto; padding: 0 20px; }
+  header .wrap { padding-top: 48px; padding-bottom: 40px; }
+  h1 { margin: 0 0 8px; font-size: 2.2rem; letter-spacing: -0.5px; }
+  h2 { margin: 40px 0 12px; font-size: 1.35rem; border-bottom: 1px solid var(--line); padding-bottom: 6px; }
+  p { margin: 0 0 12px; }
+  .tag { color: var(--muted); font-size: 1.1rem; margin-bottom: 20px; }
+  a { color: var(--accent); }
+  table { border-collapse: collapse; width: 100%; margin: 8px 0 16px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { background: var(--bg); }
+  code, pre { font-family: ui-monospace, "SF Mono", Consolas, monospace; font-size: 0.92em; }
+  code { background: var(--bg); padding: 1px 5px; border-radius: 4px; }
+  pre { background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 12px 14px; overflow-x: auto; }
+  ul, ol { padding-left: 22px; margin: 0 0 12px; }
+  footer { margin: 48px 0 32px; color: var(--muted); font-size: 0.9rem; }
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <h1>GeneCov</h1>
+    <p class="tag">Read depth of genes and exons in BAM or CRAM files, counted with the rules of samtools depth and written to Excel.</p>
+    <a href="https://github.com/oumarkme/GeneCov">View on GitHub</a>
+  </div>
+</header>
+<main class="wrap">
+
+<h2>What it does</h2>
+<p>GeneCov shows how well an exome or gene panel covers a list of genes. You type gene symbols; GeneCov finds the MANE Select
+coding exons itself, reads each BAM or CRAM file once, and reports depth for every gene, exon, and extra region. It runs as
+one program on your own computer, with the interface in your web browser. It needs no internet connection, and no data
+leave the machine.</p>
+<ul>
+  <li>Gene symbols, previous or alias symbols, Ensembl IDs, or RefSeq accessions; gene models for 78,941 GRCh38 genes are built in.</li>
+  <li>Coding exons, all exons, whole transcripts, or whole genes; MANE Select, MANE Plus Clinical, Ensembl canonical, or all transcripts.</li>
+  <li>Per-base depth identical to <code>samtools depth -a -Q 20 -q 20 -s</code>, tested at 887 million positions.</li>
+  <li>Mean and median depth, % of bases at chosen depths, and a pass rule (default &ge; 20x in &ge; 95% of bases).</li>
+  <li>Low-coverage segments with exon numbers and HGVS c. positions on the MANE transcript.</li>
+  <li>Many samples in one run, with summaries across samples and sample-by-gene matrices.</li>
+  <li>An input check that warns about files already filtered by MAPQ, binned base qualities, and unmarked duplicates.</li>
+</ul>
+
+<h2>Download</h2>
+<p>Take the file for your system from the <a href="https://github.com/oumarkme/GeneCov/releases">Releases page</a>. No other software is needed.</p>
+<table>
+  <tr><th>System</th><th>File</th></tr>
+  <tr><td>Windows, x64</td><td><code>GeneCov_v0.1.0_windows_x64.exe</code></td></tr>
+  <tr><td>Windows, ARM64</td><td><code>GeneCov_v0.1.0_windows_arm64.exe</code></td></tr>
+  <tr><td>macOS, Apple Silicon</td><td><code>GeneCov_v0.1.0_macos_arm64.app.zip</code></td></tr>
+  <tr><td>Linux, x64 (command line)</td><td><code>GeneCov_v0.1.0_linux_x64</code></td></tr>
+</table>
+<p>The programs are not code-signed, so each system warns at the first start.</p>
+<ul>
+  <li><b>Windows:</b> select "More info", then "Run anyway".</li>
+  <li><b>macOS:</b> unzip, move <code>GeneCov.app</code> to Applications, and open it once. Then open System Settings,
+  Privacy &amp; Security, and select <b>Open Anyway</b> next to the message about GeneCov.</li>
+</ul>
+
+<h2>Quick start</h2>
+<ol>
+  <li>Start the program. The interface opens in your web browser.</li>
+  <li>Add BAM or CRAM files, or a sample list. A CRAM file also needs its reference FASTA.</li>
+  <li>Enter gene symbols, one per line, for example <code>BRCA2</code>, <code>LDLR</code>, <code>GBA</code>.</li>
+  <li>Keep the defaults and select <b>RUN</b>. The workbook is saved to your Downloads folder.</li>
+</ol>
+<p>The same run from the command line:</p>
+<pre>GeneCov run -i sample1.bam -i sample2.cram -r GRCh38.fa -g genes.txt -o coverage.xlsx</pre>
+
+<h2>Output</h2>
+<table>
+  <tr><th>Sheet</th><th>Contents</th></tr>
+  <tr><td>Genes</td><td>Depth statistics, pass or fail, and the exons below the pass depth for each sample and gene.</td></tr>
+  <tr><td>Exons</td><td>The same for each exon, numbered along the transcript.</td></tr>
+  <tr><td>Low coverage</td><td>Each run of bases below the pass depth, with exon and HGVS position.</td></tr>
+  <tr><td>Regions</td><td>Extra regions from a BED file, such as pharmacogenomic sites.</td></tr>
+  <tr><td>Input QC</td><td>Read counts and warnings about how each file was filtered before GeneCov.</td></tr>
+</table>
+
+<h2>How it was checked</h2>
+<p>GeneCov depth was compared with <code>samtools depth</code> 1.25 at every target position: 20 real exome BAM files, 5 CRAM
+files, and 200 random BAM and CRAM files covering every flag, CIGAR operation, and missing base quality, under up to 42
+option sets. All 887,444,640 compared positions agreed. The comparison scripts are in the repository, and the
+README shows how to obtain the same numbers with samtools alone.</p>
+
+<h2>License</h2>
+<p>GeneCov is free software under the GNU General Public License, version 3 or later. It is for research use and is not a
+diagnostic device. Report problems in the <a href="https://github.com/oumarkme/GeneCov/issues">Issues</a> of the repository.</p>
+
+<footer>GeneCov v0.1.0</footer>
+</main>
+</body>
+</html>

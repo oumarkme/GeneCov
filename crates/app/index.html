@@ -1,0 +1,450 @@
+<!DOCTYPE html>
+<!-- Copyright (C) 2026 Jen-Hsiang Ou. SPDX-License-Identifier: GPL-3.0-or-later -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GeneCov</title>
+<style>
+  :root {
+    --blue: #0072B2; --green: #009E73; --red: #D55E00; --orange: #E69F00;
+    --ink: #1f1f1f; --muted: #666; --line: #d9d9d9; --soft: #f4f4f4; --bg: #fafafa;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 "Segoe UI", system-ui, -apple-system, sans-serif; color: var(--ink); background: var(--bg); }
+  header { background: #fff; border-bottom: 1px solid var(--line); padding: 12px 24px; display: flex; align-items: baseline; gap: 12px; }
+  header h1 { margin: 0; font-size: 20px; }
+  header span { color: var(--muted); }
+  main { max-width: 1040px; margin: 0 auto; padding: 16px 24px 48px; }
+  section { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 14px 18px; margin-bottom: 14px; }
+  h2 { font-size: 15px; margin: 0 0 10px; display: flex; align-items: center; gap: 8px; }
+  h2 .n { background: var(--blue); color: #fff; border-radius: 50%; width: 22px; height: 22px; display: inline-flex; align-items: center; justify-content: center; font-size: 12px; }
+  h3 { font-size: 13px; margin: 12px 0 6px; color: #333; }
+  label { cursor: pointer; }
+  textarea, input[type=text], input[type=number], select { font: 13px/1.4 Consolas, "Cascadia Mono", monospace; border: 1px solid var(--line); border-radius: 5px; padding: 6px 8px; width: 100%; background: #fff; }
+  select { width: auto; font-family: inherit; }
+  input[type=number] { width: 80px; }
+  textarea { resize: vertical; min-height: 64px; }
+  textarea:focus, input:focus { outline: 2px solid #9cc7e4; border-color: var(--blue); }
+  .row { display: flex; gap: 8px; align-items: center; }
+  .row > .grow { flex: 1; }
+  .col { display: flex; flex-direction: column; gap: 6px; }
+  button { font: inherit; border: 1px solid var(--line); background: #fff; border-radius: 5px; padding: 6px 12px; cursor: pointer; white-space: nowrap; }
+  button:hover { border-color: var(--blue); }
+  button.primary { background: var(--blue); color: #fff; border-color: var(--blue); font-weight: 600; padding: 9px 28px; font-size: 15px; }
+  button.primary:disabled { background: #9db9cc; border-color: #9db9cc; cursor: default; }
+  .opts { display: flex; flex-wrap: wrap; gap: 4px 18px; align-items: center; }
+  .hint { color: var(--muted); font-size: 12.5px; margin: 4px 0 0; }
+  .status { font-size: 12.5px; margin-top: 6px; }
+  .status div { padding: 1px 0; }
+  .ok { color: var(--green); }
+  .bad { color: var(--red); }
+  .warn { color: #9a6700; }
+  .cols2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 28px; }
+  @media (max-width: 760px) { .cols2 { grid-template-columns: 1fr; } }
+  .runbar { display: flex; gap: 12px; align-items: center; }
+  .bar { height: 8px; background: var(--soft); border-radius: 4px; overflow: hidden; margin-top: 10px; display: none; }
+  .bar > div { height: 100%; width: 0; background: var(--blue); transition: width .3s; }
+  #log { font: 12px/1.4 Consolas, monospace; background: var(--soft); border-radius: 5px; padding: 8px 10px; max-height: 180px; overflow: auto; white-space: pre-wrap; margin-top: 10px; display: none; }
+  table { border-collapse: collapse; font-size: 12.5px; margin-top: 10px; width: 100%; }
+  th, td { border-bottom: 1px solid var(--line); padding: 4px 8px; text-align: right; white-space: nowrap; }
+  th { background: var(--soft); font-weight: 600; }
+  td:first-child, th:first-child, td.l, th.l { text-align: left; }
+  td.wrap { white-space: normal; text-align: left; }
+  .tablewrap { overflow-x: auto; max-height: 420px; overflow-y: auto; }
+  .err { color: var(--red); margin-top: 8px; white-space: pre-wrap; }
+  details > summary { cursor: pointer; font-weight: 600; font-size: 13px; margin: 6px 0; }
+  .pill { display: inline-block; background: var(--soft); border: 1px solid var(--line); border-radius: 10px; padding: 0 8px; font-size: 12px; margin: 2px 4px 2px 0; }
+  .lookup { background: var(--soft); border-radius: 6px; padding: 10px 12px; margin-top: 10px; }
+  .mono { font-family: Consolas, monospace; font-size: 12.5px; }
+  .mini { font-size: 12.5px; padding: 3px 9px; }
+</style>
+</head>
+<body>
+<header><h1>GeneCov</h1><span>read depth of genes and exons in CRAM or BAM files &rarr; Excel</span><span style="margin-left:auto" id="ann" class="hint"></span><span id="ver"></span></header>
+<main>
+
+<section>
+  <h2><span class="n">1</span>Alignment files (CRAM or BAM)</h2>
+  <div class="row" style="align-items:flex-start">
+    <textarea id="files" class="grow" rows="3" placeholder="One file per line, for example&#10;D:\data\sample1.cram&#10;or a name and a file separated by a tab:  S1&#9;D:\data\sample1.cram"></textarea>
+    <div class="col">
+      <button id="addFiles" class="pick">Add files&hellip;</button>
+      <button id="listFiles" class="pick" title="A text file with one CRAM or BAM per line, or name<TAB>file">Load a list&hellip;</button>
+      <button id="clearFiles">Clear</button>
+    </div>
+  </div>
+  <p class="hint">Files must be sorted by coordinate. No index is needed: each file is read from start to end, as samtools depth does with a BED file.</p>
+  <div id="filesStatus" class="status"></div>
+</section>
+
+<section>
+  <h2><span class="n">2</span>Reference genome (FASTA)</h2>
+  <div class="row">
+    <input type="text" id="reference" class="grow" placeholder="Needed for CRAM: the FASTA the reads were aligned to, for example D:\ref\hg38.fa">
+    <button id="pickRef" class="pick">Choose&hellip;</button>
+  </div>
+  <p class="hint">A .fai index next to the FASTA makes reading faster. BAM files do not need a reference.</p>
+  <div id="refStatus" class="status"></div>
+</section>
+
+<section>
+  <h2><span class="n">3</span>Genes</h2>
+  <div class="row" style="align-items:flex-start">
+    <textarea id="genes" class="grow" rows="4" placeholder="Gene symbols or IDs, one per line or separated by commas:&#10;BRCA1&#10;BRCA2&#10;LDLR NM_000527.5   (a transcript after a gene picks that transcript)"></textarea>
+    <div class="col">
+      <button id="loadGenes" title="A text file of gene symbols or IDs">Load a gene list&hellip;</button>
+      <input type="file" id="genesInput" accept=".txt,.csv,.tsv,.list,text/plain" style="display:none">
+      <button id="clearGenes">Clear</button>
+    </div>
+  </div>
+  <div id="genesStatus" class="status"></div>
+  <div class="opts" style="margin-top:8px">
+    <span>Gene models:</span>
+    <label><input type="radio" name="annotation" value="builtin" checked> Built-in (Ensembl 2026_04, GRCh38/hg38)</label>
+    <label><input type="radio" name="annotation" value="gtf"> My GTF or GFF3 file</label>
+  </div>
+  <div class="row" id="gtfRow" style="display:none;margin-top:6px">
+    <input type="text" id="gtf" class="grow" placeholder="Ensembl or GENCODE GTF or GFF3 (plain or .gz), for example for GRCh37 or another release">
+    <button id="pickGtf" class="pick">Choose&hellip;</button>
+    <button id="loadGtf" title="Read the file and check the gene list (the first time takes about half a minute)">Check genes</button>
+  </div>
+  <div class="opts" style="margin-top:8px">
+    <label><input type="checkbox" id="use_bed"> Also count the regions of a BED file (for example pharmacogenomic sites)</label>
+  </div>
+  <div class="row" id="bedRow" style="display:none;margin-top:6px">
+    <input type="text" id="bed" class="grow" placeholder="BED file: contig, start (0-based), end, name">
+    <button id="pickBed" class="pick">Choose&hellip;</button>
+  </div>
+  <div id="bedStatus" class="status"></div>
+  <div class="opts" style="margin-top:8px">
+    <label><input type="checkbox" id="use_capture"> Compare with the capture design: add the % of each gene, exon, and region inside the capture BED</label>
+  </div>
+  <div class="row" id="captureRow" style="display:none;margin-top:6px">
+    <input type="text" id="capture" class="grow" placeholder="Capture BED of the exome kit (targets or probes), same genome build">
+    <button id="pickCapture" class="pick">Choose&hellip;</button>
+  </div>
+  <div id="captureStatus" class="status"></div>
+
+  <div class="lookup">
+    <div class="row"><strong>Look up a gene</strong><input type="text" id="lookupQ" class="grow" placeholder="for example BRCA2, ENSG00000139618, or NM_000059" style="max-width:360px"><button id="lookupGo">Show</button>
+      <span class="hint">gene body and exon coordinates (1-based)</span></div>
+    <div id="lookupOut"></div>
+  </div>
+</section>
+
+<section>
+  <h2><span class="n">4</span>Regions of each gene</h2>
+  <div class="cols2">
+    <div>
+      <h3>Region</h3>
+      <div class="col">
+        <label><input type="radio" name="mode" value="cds" checked> Coding exons (CDS, with the stop codon)</label>
+        <label><input type="radio" name="mode" value="exons"> Whole exons (with UTRs)</label>
+        <label><input type="radio" name="mode" value="transcript"> Exons and introns (transcript start to end)</label>
+        <label><input type="radio" name="mode" value="gene"> Gene span (all transcripts, start to end)</label>
+      </div>
+      <div class="row" style="margin-top:8px"><span>Add</span><input type="number" id="pad" value="10" min="0"><span>bases on each side (splice regions)</span></div>
+    </div>
+    <div>
+      <h3>Transcripts</h3>
+      <div class="col">
+        <label><input type="radio" name="transcripts" value="mane" checked> MANE Select <span class="hint">(else Ensembl canonical)</span></label>
+        <label><input type="radio" name="transcripts" value="mane_clinical"> MANE Select and MANE Plus Clinical</label>
+        <label><input type="radio" name="transcripts" value="canonical"> Ensembl canonical</label>
+        <label><input type="radio" name="transcripts" value="all"> All transcripts (their union)</label>
+      </div>
+      <p class="hint">Non-coding genes use their exons. A transcript written after a gene in the list is used for that gene.</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2><span class="n">5</span>Filters and summary</h2>
+  <div class="cols2">
+    <div>
+      <h3>Reads and bases <span class="hint">(samtools depth rules)</span></h3>
+      <div class="col">
+        <div class="row"><span style="width:200px">Minimum mapping quality</span><input type="number" id="min_mapq" value="20" min="0" max="255"></div>
+        <div class="row"><span style="width:200px">Minimum base quality</span><input type="number" id="min_bq" value="20" min="0" max="93"></div>
+        <label title="samtools depth -s"><input type="checkbox" id="overlap" checked> Count overlapping mates of a pair once</label>
+        <label><input type="checkbox" id="exclude_dup" checked> Exclude reads marked as duplicates</label>
+        <label><input type="checkbox" id="exclude_supp"> Exclude supplementary alignments</label>
+        <label title="samtools depth -J"><input type="checkbox" id="deletions"> Count deletions as covered</label>
+        <label title="A second count with MAPQ 0 and the other filters unchanged; takes about a third longer"><input type="checkbox" id="any_mapq"> Also report depth at any MAPQ (shows paralog or pseudogene regions)</label>
+      </div>
+      <p class="hint">Unmapped, secondary, and QC-fail reads are always excluded.</p>
+    </div>
+    <div>
+      <h3>Depth summary</h3>
+      <div class="row"><span style="width:140px">Thresholds (x)</span><input type="text" id="thresholds" value="1, 10, 20, 30, 50, 100" style="width:220px"></div>
+      <div class="row" style="margin-top:8px"><span>Pass when</span><input type="number" id="pass_pct" value="95" min="0" max="100" step="any"><span>% of bases have at least</span><input type="number" id="pass_depth" value="20" min="0"><span>reads</span></div>
+      <p class="hint">With several samples, the summary sheets give the mean of each value across samples and the lowest sample.</p>
+      <label style="display:block;margin-top:8px"><input type="checkbox" id="matrices"> Exon and region matrices: one row per exon or BED region, one column per sample, with mean depth and % of bases at the pass depth</label>
+      <div class="row" style="margin-top:8px"><span>Threads</span><input type="number" id="threads" min="1"><span class="hint" id="cpuHint"></span></div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2><span class="n">6</span>Save to</h2>
+  <div class="row">
+    <input type="text" id="out_dir" class="grow" placeholder="Output folder">
+    <button id="pickOut" class="pick">Choose&hellip;</button>
+  </div>
+  <div class="row" style="margin-top:6px"><span>File type</span>
+    <label><input type="radio" name="format" value="xlsx" checked> Excel (one .xlsx file)</label>
+    <label><input type="radio" name="format" value="tsv"> Text (one .tsv file per table)</label>
+  </div>
+  <div class="row" style="margin-top:6px"><span>File name</span><input type="text" id="out_name" class="grow" placeholder="automatic: genecov-yyyymmdd"></div>
+  <p class="hint">An existing file is never replaced: a number is added to the new name.</p>
+</section>
+
+<section>
+  <div class="runbar">
+    <button id="run" class="primary">RUN</button>
+    <button id="stop" style="display:none">Stop</button>
+    <span id="runMsg" class="hint"></span>
+  </div>
+  <div class="bar" id="bar"><div></div></div>
+  <div id="err" class="err"></div>
+  <div id="log"></div>
+  <div id="result" style="display:none">
+    <div class="row" style="margin-top:10px">
+      <strong class="ok">Saved</strong><span id="outPath" class="grow mono"></span>
+      <button id="openFile">Open file</button><button id="openDir">Open folder</button>
+    </div>
+    <div class="tablewrap"><table id="sampleTable"></table></div>
+    <div id="failing"></div>
+  </div>
+</section>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const post = (url, body) => fetch(url, {
+  method: 'POST', headers: {'Content-Type': 'application/json', 'X-GeneCov': '1'},
+  body: JSON.stringify(body || {})
+}).then(async (r) => { const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || r.statusText); return j; });
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
+const radio = (name) => document.querySelector(`input[name=${name}]:checked`).value;
+const fmt = (v, d = 1) => v == null ? '' : Number(v).toFixed(d);
+
+const TEXT = ['files', 'reference', 'genes', 'gtf', 'bed', 'capture', 'pad', 'min_mapq', 'min_bq', 'thresholds',
+  'pass_pct', 'pass_depth', 'threads', 'out_dir', 'out_name'];
+const BOOL = ['use_bed', 'use_capture', 'overlap', 'exclude_dup', 'exclude_supp', 'deletions', 'matrices', 'any_mapq'];
+const RADIO = ['annotation', 'mode', 'transcripts', 'format'];
+
+function form() {
+  const f = {};
+  TEXT.forEach((k) => f[k] = $(k).value);
+  BOOL.forEach((k) => f[k] = $(k).checked);
+  RADIO.forEach((k) => f[k] = radio(k));
+  return f;
+}
+
+let dialogs = false;
+fetch('/api/info').then((r) => r.json()).then((info) => {
+  $('ver').textContent = 'v' + info.version;
+  $('ann').textContent = info.annotation;
+  dialogs = info.dialogs;
+  if (!dialogs) document.querySelectorAll('.pick').forEach((b) => b.style.display = 'none');
+  $('out_dir').value = info.out_dir;
+  $('threads').value = info.threads;
+  $('cpuHint').textContent = `this computer has ${info.cpus}`;
+});
+
+async function pick(kind, start) {
+  $('err').textContent = '';
+  try { return (await post('/api/pick', {kind, start})).paths || []; }
+  catch (e) { $('err').textContent = e.message; return []; }
+}
+function addLines(id, lines) {
+  const have = $(id).value.split('\n').map((l) => l.trim()).filter(Boolean);
+  lines.forEach((p) => { if (!have.includes(p)) have.push(p); });
+  $(id).value = have.join('\n');
+}
+$('addFiles').onclick = async () => {
+  const first = ($('files').value.split('\n').find((l) => l.trim()) || '').split('\t').pop();
+  const got = await pick('alignments', first.trim());
+  if (got.length) { addLines('files', got); check(); }
+};
+$('listFiles').onclick = async () => {
+  const got = await pick('list', '');
+  if (!got[0]) return;
+  try { addLines('files', (await post('/api/read_list', {path: got[0], kind: 'samples'})).lines); check(); }
+  catch (e) { $('err').textContent = e.message; }
+};
+$('clearFiles').onclick = () => { $('files').value = ''; check(); };
+$('pickRef').onclick = async () => { const p = await pick('reference', $('reference').value); if (p[0]) { $('reference').value = p[0]; check(); } };
+$('pickGtf').onclick = async () => { const p = await pick('gtf', $('gtf').value); if (p[0]) { $('gtf').value = p[0]; } };
+$('pickBed').onclick = async () => { const p = await pick('bed', $('bed').value); if (p[0]) { $('bed').value = p[0]; check(); } };
+$('pickOut').onclick = async () => { const p = await pick('folder', $('out_dir').value); if (p[0]) $('out_dir').value = p[0]; };
+$('loadGenes').onclick = () => { $('genesInput').value = ''; $('genesInput').click(); };
+$('genesInput').onchange = async () => {
+  const f = $('genesInput').files[0];
+  if (!f) return;
+  const have = $('genes').value.replace(/\s+$/, '');
+  $('genes').value = (have ? have + '\n' : '') + (await f.text()).replace(/^\uFEFF/, '');
+  check();
+};
+$('clearGenes').onclick = () => { $('genes').value = ''; check(); };
+document.querySelectorAll('input[name=annotation]').forEach((e) => e.onchange = () => {
+  $('gtfRow').style.display = radio('annotation') === 'gtf' ? 'flex' : 'none'; check();
+});
+$('use_capture').onchange = () => { $('captureRow').style.display = $('use_capture').checked ? 'flex' : 'none'; check(); };
+$('pickCapture').onclick = async () => { const p = await pick('capture', $('capture').value); if (p[0]) { $('capture').value = p[0]; check(); } };
+$('use_bed').onchange = () => { $('bedRow').style.display = $('use_bed').checked ? 'flex' : 'none'; check(); };
+$('loadGtf').onclick = async () => {
+  $('genesStatus').innerHTML = '<div class="hint">Reading the GTF &hellip;</div>';
+  check(true);
+};
+
+// Checks files, reference, genes, and BED shortly after typing stops.
+let checkTimer = null, checkSeq = 0;
+function check(loadGtf) {
+  clearTimeout(checkTimer);
+  checkTimer = setTimeout(async () => {
+    const seq = ++checkSeq;
+    const f = form();
+    f.load_gtf = !!loadGtf;
+    let r;
+    try { r = await post('/api/check', f); } catch (e) { return; }
+    if (seq !== checkSeq) return;
+    $('filesStatus').innerHTML = r.files.map((x) => {
+      if (x.note) return `<div class="hint">${esc(x.note)}</div>`;
+      if (x.error) return `<div class="bad">&#10007; ${esc(x.label || '')} ${esc(x.path || '')}: ${esc(x.error)}</div>`;
+      const notes = (x.notes || []).map((n) => `<span class="warn"> &mdash; ${esc(n)}</span>`).join('');
+      return `<div class="ok">&#10003; ${esc(x.label)} <span class="hint">(${x.format}, ${x.contigs} contigs)</span>${notes}</div>`;
+    }).join('');
+    $('refStatus').innerHTML = !r.reference ? '' : r.reference.note
+      ? `<div class="warn">${esc(r.reference.note)}</div>` : r.reference.error
+      ? `<div class="bad">&#10007; ${esc(r.reference.error)}</div>`
+      : `<div class="ok">&#10003; ${r.reference.contigs} sequences</div>`;
+    const g = r.genes;
+    if (!g) $('genesStatus').innerHTML = '';
+    else if (g.error) $('genesStatus').innerHTML = `<div class="bad">&#10007; ${esc(g.error)}</div>`;
+    else if (g.note) $('genesStatus').innerHTML = `<div class="hint">${esc(g.note)}</div>`;
+    else {
+      let h = `<div class="${g.missing.length ? 'warn' : 'ok'}">${g.found} of ${g.total} names found</div>`;
+      if (g.renamed.length) h += `<div class="hint">Renamed (old or alias symbol): ${g.renamed.map((x) => `<span class="pill">${esc(x)}</span>`).join('')}</div>`;
+      if (g.missing.length) h += `<div class="bad">Not found: ${g.missing.map((x) => `<span class="pill">${esc(x)}</span>`).join('')}</div>`;
+      if (g.duplicates.length) h += `<div class="hint">Same gene twice (counted once): ${g.duplicates.map(esc).join(', ')}</div>`;
+      if (g.ambiguous.length) h += `<div class="hint">Also other genes with this name (the one on a main chromosome is used): ${g.ambiguous.map(esc).join(', ')}</div>`;
+      $('genesStatus').innerHTML = h;
+    }
+    const b = r.bed;
+    $('bedStatus').innerHTML = !b ? '' : b.error ? `<div class="bad">&#10007; ${esc(b.error)}</div>`
+      : `<div class="ok">&#10003; ${b.regions} regions, ${b.bases.toLocaleString()} bases</div>`;
+    const c = r.capture;
+    $('captureStatus').innerHTML = !c ? '' : c.error ? `<div class="bad">&#10007; ${esc(c.error)}</div>`
+      : `<div class="ok">&#10003; capture: ${c.regions.toLocaleString()} regions, ${c.bases.toLocaleString()} bases</div>`;
+  }, 500);
+}
+['files', 'reference', 'genes', 'bed', 'capture'].forEach((k) => $(k).addEventListener('input', () => check()));
+
+// Gene lookup: gene body and exons.
+async function lookup() {
+  const f = form();
+  f.query = $('lookupQ').value;
+  if (!f.query.trim()) return;
+  $('lookupOut').innerHTML = '<div class="hint">Looking up &hellip;</div>';
+  let g;
+  try { g = await post('/api/gene', f); } catch (e) { $('lookupOut').innerHTML = `<div class="bad">${esc(e.message)}</div>`; return; }
+  if (g.error) { $('lookupOut').innerHTML = `<div class="bad">${esc(g.error)}</div>`; return; }
+  let h = `<div style="margin-top:8px"><strong>${esc(g.symbol)}</strong> ${esc(g.id)} &middot; ${esc(g.biotype)} &middot; `
+    + `<span class="mono">${esc(g.contig)}:${g.start.toLocaleString()}-${g.end.toLocaleString()} (${g.strand})</span>`
+    + ` &middot; ${g.n_transcripts} transcripts`
+    + (g.how !== 'symbol' ? ` &middot; <span class="warn">found as ${esc(g.how)}</span>` : '') + '</div>';
+  if (g.others.length) h += `<div class="hint">Other genes with this name: ${g.others.map(esc).join('; ')}</div>`;
+  g.notes.forEach((n) => h += `<div class="hint">${esc(n)}</div>`);
+  let bed = [];
+  g.transcripts.forEach((t) => {
+    h += `<div style="margin-top:8px"><strong>${esc(t.id)}</strong> ${esc(t.name)} ${t.refseq ? '&middot; ' + esc(t.refseq) : ''} ${t.tags ? '&middot; ' + esc(t.tags) : ''} &middot; `
+      + (t.cds ? `CDS <span class="mono">${t.cds[0].toLocaleString()}-${t.cds[1].toLocaleString()}</span>` : 'non-coding') + '</div>';
+    h += '<div class="tablewrap" style="max-height:260px"><table><tr><th class="l">Exon</th><th>Start</th><th>End</th><th>Length</th><th>Coding start</th><th>Coding end</th></tr>';
+    t.exons.forEach((x) => {
+      h += `<tr><td>${x.number}</td><td>${x.start.toLocaleString()}</td><td>${x.end.toLocaleString()}</td><td>${x.length}</td>`
+        + `<td>${x.cds ? x.cds[0].toLocaleString() : ''}</td><td>${x.cds ? x.cds[1].toLocaleString() : ''}</td></tr>`;
+      bed.push(`${g.contig}\t${x.start - 1}\t${x.end}\t${g.symbol}_${t.id}_exon${x.number}`);
+    });
+    h += '</table></div>';
+  });
+  h += `<div class="row" style="margin-top:8px"><span class="hint">Regions counted with the settings in step 4: ${g.targets.length} interval(s), ${g.target_bases.toLocaleString()} bases.</span>`
+    + `<button id="copyBed" class="mini">Copy exons as BED</button></div>`;
+  $('lookupOut').innerHTML = h;
+  $('copyBed').onclick = () => navigator.clipboard.writeText(bed.join('\n') + '\n')
+    .then(() => $('copyBed').textContent = 'Copied');
+}
+$('lookupGo').onclick = lookup;
+$('lookupQ').addEventListener('keydown', (e) => { if (e.key === 'Enter') lookup(); });
+
+let jobId = null, poll = null;
+$('run').onclick = async () => {
+  $('err').textContent = '';
+  $('result').style.display = 'none';
+  $('log').textContent = '';
+  let r;
+  try { r = await post('/api/run', form()); } catch (e) { $('err').textContent = e.message; return; }
+  jobId = r.id;
+  $('run').disabled = true;
+  $('stop').style.display = '';
+  $('runMsg').textContent = 'Running…';
+  $('log').style.display = 'block';
+  $('bar').style.display = 'block';
+  $('bar').firstElementChild.style.width = '0';
+  poll = setInterval(status, 500);
+};
+$('stop').onclick = () => post('/api/stop', {id: jobId}).catch(() => {});
+
+async function status() {
+  let s;
+  try { s = await (await fetch('/api/status?id=' + jobId)).json(); } catch (e) { return; }
+  $('log').textContent = s.log.join('\n');
+  $('log').scrollTop = $('log').scrollHeight;
+  $('bar').firstElementChild.style.width = (100 * (s.progress || 0)).toFixed(1) + '%';
+  $('runMsg').textContent = s.done ? '' : `Running… ${(100 * (s.progress || 0)).toFixed(0)}%`;
+  if (!s.done) return;
+  clearInterval(poll);
+  $('run').disabled = false;
+  $('stop').style.display = 'none';
+  if (s.error) { $('err').textContent = s.error; return; }
+  $('outPath').textContent = s.outputs[0] || '';
+  $('result').style.display = 'block';
+  showPreview(s.preview);
+}
+
+function showPreview(p) {
+  let h = `<tr><th class="l">Sample</th><th>Mean target depth</th><th>% bases &ge; ${p.pass_depth}x</th><th>Genes passing</th><th>Time (s)</th><th class="l">Input warnings</th></tr>`;
+  p.samples.forEach((r) => {
+    if (r.error) { h += `<tr><td>${esc(r.label)}</td><td class="l bad" colspan="5">${esc(r.error)}</td></tr>`; return; }
+    h += `<tr><td>${esc(r.label)}</td><td>${fmt(r.mean)}</td><td>${fmt(r.pct_pass, 2)}</td><td>${r.genes_pass} / ${r.genes}</td><td>${fmt(r.seconds, 0)}</td>`
+      + `<td class="wrap ${r.warnings.length ? 'warn' : ''}">${r.warnings.length ? r.warnings.map(esc).join('<br>') : 'none'}</td></tr>`;
+  });
+  $('sampleTable').innerHTML = h;
+  let f = '';
+  if (p.n_genes) {
+    f = `<h3>Genes below the pass rule (&ge; ${p.pass_depth}x in &ge; ${p.pass_pct}% of bases): ${p.n_failing} of ${p.n_genes}${p.n_failing > 100 ? ', 100 worst shown' : ''}</h3>`;
+    if (p.failing.length) {
+      f += `<div class="tablewrap"><table><tr><th class="l">Gene</th><th>Lowest % &ge; ${p.pass_depth}x</th><th>Mean % &ge; ${p.pass_depth}x</th><th>Samples failing</th></tr>`;
+      p.failing.forEach((g) => f += `<tr><td>${esc(g.gene)}</td><td>${fmt(g.lowest, 2)}</td><td>${fmt(g.mean, 2)}</td><td>${g.fails} / ${g.n}</td></tr>`);
+      f += '</table></div>';
+    }
+    if (p.not_found.length) f += `<div class="bad" style="margin-top:6px">Not found: ${p.not_found.map(esc).join(', ')}</div>`;
+    f += '<p class="hint">Low-coverage segments with exon numbers and HGVS positions are in the Excel file (sheet Low coverage).</p>';
+  }
+  $('failing').innerHTML = f;
+}
+
+$('openFile').onclick = () => post('/api/open', {path: $('outPath').textContent}).catch((e) => $('err').textContent = e.message);
+$('openDir').onclick = () => post('/api/open', {path: $('outPath').textContent, folder: true}).catch((e) => $('err').textContent = e.message);
+
+// The app quits a few seconds after the page closes.
+const ping = () => fetch('/api/ping', {method: 'POST'}).catch(() => {});
+ping();
+setInterval(ping, 10000);
+addEventListener('pagehide', () => navigator.sendBeacon('/api/bye'));
+addEventListener('pageshow', ping);
+</script>
+</body>
+</html>

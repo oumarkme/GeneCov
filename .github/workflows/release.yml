@@ -1,0 +1,106 @@
+# On a version tag (v*): test and build the programs (Windows x64 and ARM64, macOS Apple Silicon, Linux x64
+# command line) in parallel, then publish them as a GitHub release with the version in each file name.
+# A manual run ("Run workflow" on main) builds the same files without a release and fills the build cache that
+# later tag runs reuse.
+name: release
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: The tag must match the version in Cargo.toml
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          grep -q "^version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
+          test "$(cat VERSION)" = "${GITHUB_REF_NAME#v}"
+      - uses: Swatinem/rust-cache@v2
+      # Formatting and lint run on the developer machine before a tag; CI only runs what decides the release.
+      - run: cargo test --workspace --release
+  build:
+    strategy:
+      matrix:
+        include:
+          - {os: windows-latest, target: x86_64-pc-windows-msvc, name: windows_x64, ext: .exe}
+          - {os: windows-latest, target: aarch64-pc-windows-msvc, name: windows_arm64, ext: .exe}
+          - {os: macos-latest, target: aarch64-apple-darwin, name: macos_arm64, ext: ""}
+          # Static (musl) so one file runs on any Linux distribution; use it as `GeneCov run`.
+          - {os: ubuntu-latest, target: x86_64-unknown-linux-musl, name: linux_x64, ext: ""}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup target add ${{ matrix.target }}
+      - if: matrix.name == 'linux_x64'
+        run: sudo apt-get install -y musl-tools
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+      - run: cargo build --release --target ${{ matrix.target }} -p genecov
+        env:
+          RUSTFLAGS: "${{ runner.os == 'Windows' && '-C target-feature=+crt-static' || '' }}"
+      # macOS: also wrap the program in an app bundle so that it starts with a double click. The
+      # bundle is ad-hoc signed (no Apple developer account), so the first start needs a right
+      # click and Open, or `xattr -dr com.apple.quarantine GeneCov.app`.
+      - if: matrix.name == 'macos_arm64'
+        run: |
+          app=GeneCov.app
+          mkdir -p "$app/Contents/MacOS"
+          cp target/${{ matrix.target }}/release/GeneCov "$app/Contents/MacOS/GeneCov"
+          cat > "$app/Contents/Info.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleName</key><string>GeneCov</string>
+            <key>CFBundleDisplayName</key><string>GeneCov</string>
+            <key>CFBundleIdentifier</key><string>org.genecov.app</string>
+            <key>CFBundleExecutable</key><string>GeneCov</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleVersion</key><string>$(cat VERSION)</string>
+            <key>CFBundleShortVersionString</key><string>$(cat VERSION)</string>
+            <key>LSMinimumSystemVersion</key><string>11.0</string>
+            <key>NSHighResolutionCapable</key><true/>
+          </dict>
+          </plist>
+          PLIST
+          chmod +x "$app/Contents/MacOS/GeneCov"
+          codesign --force --deep --sign - "$app"
+          ditto -c -k --keepParent "$app" GeneCov.app.zip
+      - if: matrix.name == 'macos_arm64'
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos_app
+          path: GeneCov.app.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: target/${{ matrix.target }}/release/GeneCov${{ matrix.ext }}
+  release:
+    needs: [test, build]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: {path: artifacts}
+      - name: Name the files with the version and publish
+        env: {GH_TOKEN: "${{ github.token }}"}
+        run: |
+          mkdir out
+          cp artifacts/windows_x64/GeneCov.exe "out/GeneCov_${GITHUB_REF_NAME}_windows_x64.exe"
+          cp artifacts/windows_arm64/GeneCov.exe "out/GeneCov_${GITHUB_REF_NAME}_windows_arm64.exe"
+          cp artifacts/macos_app/GeneCov.app.zip "out/GeneCov_${GITHUB_REF_NAME}_macos_arm64.app.zip"
+          cp artifacts/linux_x64/GeneCov "out/GeneCov_${GITHUB_REF_NAME}_linux_x64"
+          chmod +x "out/GeneCov_${GITHUB_REF_NAME}_linux_x64"
+          (cd out && sha256sum * > SHA256SUMS.txt)
+          gh release create "$GITHUB_REF_NAME" out/* --repo "$GITHUB_REPOSITORY" \
+            --title "GeneCov $GITHUB_REF_NAME" --generate-notes

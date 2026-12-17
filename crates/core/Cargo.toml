@@ -1,0 +1,13 @@
+[package]
+name = "genecov_core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Per-base read depth over gene regions from BAM or CRAM, with the rules of samtools depth 1.25"
+
+[dependencies]
+noodles = { version = "0.121", features = ["bam", "cram", "sam", "fasta", "bgzf", "core"] }
+flate2 = "1"
+ruzstd = "0.8"
+rust_xlsxwriter = { version = "0.105", default-features = false }
