@@ -216,6 +216,7 @@ fn settings(v: &Value) -> Result<Settings, String> {
             pct,
         },
         matrices: b(v, "matrices"),
+        per_sample: b(v, "per_sample"),
         capture: if b(v, "use_capture") {
             Some(path(v, "capture").ok_or("Choose the capture BED file, or untick it.")?)
         } else {

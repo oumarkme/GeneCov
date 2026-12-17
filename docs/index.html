@@ -48,7 +48,7 @@ leave the machine.</p>
   <li>Per-base depth identical to <code>samtools depth -a -Q 20 -q 20 -s</code>, tested at 887 million positions.</li>
   <li>Mean and median depth, % of bases at chosen depths, and a pass rule (default &ge; 20x in &ge; 95% of bases).</li>
   <li>Low-coverage segments with exon numbers and HGVS c. positions on the MANE transcript.</li>
-  <li>Many samples in one run, with summaries across samples and sample-by-gene matrices.</li>
+  <li>Any number of samples in one run: the mean of each value across samples by default, and each sample's own values on request.</li>
   <li>An input check that warns about files already filtered by MAPQ, binned base qualities, and unmarked duplicates.</li>
   <li>A run always finishes: unreadable parts of a file (such as a CRAM made with a different reference) are skipped, and the genes there are marked "not counted".</li>
 </ul>
@@ -57,10 +57,10 @@ leave the machine.</p>
 <p>Take the file for your system from the <a href="https://github.com/oumarkme/GeneCov/releases">Releases page</a>. No other software is needed.</p>
 <table>
   <tr><th>System</th><th>File</th></tr>
-  <tr><td>Windows, x64</td><td><code>GeneCov_v0.2.0_windows_x64.exe</code></td></tr>
-  <tr><td>Windows, ARM64</td><td><code>GeneCov_v0.2.0_windows_arm64.exe</code></td></tr>
-  <tr><td>macOS, Apple Silicon</td><td><code>GeneCov_v0.2.0_macos_arm64.app.zip</code></td></tr>
-  <tr><td>Linux, x64 (command line)</td><td><code>GeneCov_v0.2.0_linux_x64</code></td></tr>
+  <tr><td>Windows, x64</td><td><code>GeneCov_v0.3.0_windows_x64.exe</code></td></tr>
+  <tr><td>Windows, ARM64</td><td><code>GeneCov_v0.3.0_windows_arm64.exe</code></td></tr>
+  <tr><td>macOS, Apple Silicon</td><td><code>GeneCov_v0.3.0_macos_arm64.app.zip</code></td></tr>
+  <tr><td>Linux, x64 (command line)</td><td><code>GeneCov_v0.3.0_linux_x64</code></td></tr>
 </table>
 <p>The programs are not code-signed, so each system warns at the first start.</p>
 <ul>
@@ -90,7 +90,7 @@ leave the machine.</p>
 </table>
 
 <h2>How it was checked</h2>
-<p>GeneCov depth was compared with <code>samtools depth</code> 1.25 at every target position: 20 real exome BAM files, 5 CRAM
+<p>GeneCov depth was compared with <code>samtools depth</code> 1.25 at every target position: 20 real exome BAM files, 6 CRAM
 files, and 200 random BAM and CRAM files covering every flag, CIGAR operation, and missing base quality, under up to 42
 option sets. All 887,444,640 compared positions agreed. The comparison scripts are in the repository, and the
 README shows how to obtain the same numbers with samtools alone.</p>
@@ -99,7 +99,7 @@ README shows how to obtain the same numbers with samtools alone.</p>
 <p>GeneCov is free software under the GNU General Public License, version 3 or later. It is for research use and is not a
 diagnostic device. Report problems in the <a href="https://github.com/oumarkme/GeneCov/issues">Issues</a> of the repository.</p>
 
-<footer>GeneCov v0.2.0</footer>
+<footer>GeneCov v0.3.0</footer>
 </main>
 </body>
 </html>

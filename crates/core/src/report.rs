@@ -289,6 +289,8 @@ pub fn now_utc() -> String {
 /// Builds every table of the report.
 pub fn tables(job: &Job, results: &[SampleResult], app_version: &str) -> Vec<Table> {
     let multi = job.samples.len() > 1;
+    // One sample: its own values are the summary. Several: summaries, plus each sample on request.
+    let each = !multi || job.per_sample;
     let good = ok(results);
     let mut out = Vec::new();
     let exons_used = job.region_options.is_some_and(|o| o.mode.has_exons());
@@ -376,11 +378,13 @@ pub fn tables(job: &Job, results: &[SampleResult], app_version: &str) -> Vec<Tab
                 rows.push(row);
             }
         }
-        out.push(Table {
-            name: "Genes",
-            header: h,
-            rows,
-        });
+        if each {
+            out.push(Table {
+                name: "Genes",
+                header: h,
+                rows,
+            });
+        }
         if multi {
             let mut h: Vec<String> = ["Gene", "Gene ID", "Contig", "Start", "End"]
                 .map(String::from)
@@ -427,27 +431,30 @@ pub fn tables(job: &Job, results: &[SampleResult], app_version: &str) -> Vec<Tab
                 header: h,
                 rows,
             });
-            for (name, pick) in [
-                ("Matrix % at pass depth", 0usize),
-                ("Matrix mean depth", 1usize),
-            ] {
-                let mut h: Vec<String> = vec!["Gene".into(), "Gene ID".into()];
-                h.extend(good.iter().map(|r| r.label.clone()));
-                let rows = job
-                    .genes
-                    .iter()
-                    .enumerate()
-                    .map(|(gi, g)| {
-                        let mut row = vec![s(&g.gene().symbol), s(&g.gene().id)];
-                        row.extend(good.iter().map(|r| matrix_cell(&r.genes[gi], pick)));
-                        row
-                    })
-                    .collect();
-                out.push(Table {
-                    name,
-                    header: h,
-                    rows,
-                });
+            // Gene-by-sample matrices hold each sample's values.
+            if each {
+                for (name, pick) in [
+                    ("Matrix % at pass depth", 0usize),
+                    ("Matrix mean depth", 1usize),
+                ] {
+                    let mut h: Vec<String> = vec!["Gene".into(), "Gene ID".into()];
+                    h.extend(good.iter().map(|r| r.label.clone()));
+                    let rows = job
+                        .genes
+                        .iter()
+                        .enumerate()
+                        .map(|(gi, g)| {
+                            let mut row = vec![s(&g.gene().symbol), s(&g.gene().id)];
+                            row.extend(good.iter().map(|r| matrix_cell(&r.genes[gi], pick)));
+                            row
+                        })
+                        .collect();
+                    out.push(Table {
+                        name,
+                        header: h,
+                        rows,
+                    });
+                }
             }
         }
     }
@@ -489,11 +496,13 @@ pub fn tables(job: &Job, results: &[SampleResult], app_version: &str) -> Vec<Tab
                 }
             }
         }
-        out.push(Table {
-            name: "Exons",
-            header: h,
-            rows,
-        });
+        if each {
+            out.push(Table {
+                name: "Exons",
+                header: h,
+                rows,
+            });
+        }
         if multi {
             let mut h: Vec<String> = base.map(String::from).to_vec();
             h.extend(summary_header(job));
@@ -616,11 +625,13 @@ pub fn tables(job: &Job, results: &[SampleResult], app_version: &str) -> Vec<Tab
                 ]);
             }
         }
-        out.push(Table {
-            name: "Low coverage",
-            header: h,
-            rows,
-        });
+        if each {
+            out.push(Table {
+                name: "Low coverage",
+                header: h,
+                rows,
+            });
+        }
     }
 
     // BED regions.
@@ -663,11 +674,13 @@ pub fn tables(job: &Job, results: &[SampleResult], app_version: &str) -> Vec<Tab
                 rows.push(row);
             }
         }
-        out.push(Table {
-            name: "Regions",
-            header: h,
-            rows,
-        });
+        if each {
+            out.push(Table {
+                name: "Regions",
+                header: h,
+                rows,
+            });
+        }
         if job.matrices {
             for (name, pick) in [
                 ("Region matrix % at pass depth", 0usize),
@@ -974,6 +987,15 @@ pub fn tables(job: &Job, results: &[SampleResult], app_version: &str) -> Vec<Tab
             (
                 "Exon and region matrices".into(),
                 if job.matrices { "yes" } else { "no" }.into(),
+            ),
+            (
+                "Values for each sample".into(),
+                if job.samples.len() < 2 || job.per_sample {
+                    "yes"
+                } else {
+                    "no (summaries across samples only)"
+                }
+                .into(),
             ),
             ("Threads".into(), job.threads.to_string()),
         ]);

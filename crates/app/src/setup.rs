@@ -29,6 +29,8 @@ pub struct Settings {
     pub pass: PassRule,
     /// Sample-by-exon and sample-by-region matrices.
     pub matrices: bool,
+    /// Each sample's own values when there are several samples.
+    pub per_sample: bool,
     /// Capture design BED: % of each target inside it.
     pub capture: Option<PathBuf>,
     /// Also count depth with no MAPQ filter.
@@ -216,6 +218,7 @@ pub fn build_job(s: &Settings, cache_dir: Option<&Path>) -> Result<Job, String> 
         thresholds: s.thresholds.clone(),
         pass: s.pass,
         matrices: s.matrices,
+        per_sample: s.per_sample,
         capture: match &s.capture {
             Some(p) => {
                 let name = p

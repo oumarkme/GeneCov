@@ -1,5 +1,8 @@
 # GeneCov
 
+[![Release](https://img.shields.io/github/v/release/oumarkme/GeneCov)](https://github.com/oumarkme/GeneCov/releases)
+[![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](LICENSE)
+
 GeneCov reports the read depth of a gene list in BAM or CRAM files, per gene and per exon, and
 writes it to one Excel workbook or to tab-separated text files. Laboratories use it to show how
 well an exome or gene panel covers their genes. You type gene symbols; GeneCov finds the MANE
@@ -7,7 +10,7 @@ Select coding exons itself and counts depth with the same rules as `samtools dep
 GeneCov is one program with a browser interface; it runs offline and keeps all data on your
 computer.
 
-Status: experimental. Version 0.2.0. License: GPL-3.0-or-later.
+Status: experimental. Version 0.3.0. License: GPL-3.0-or-later.
 
 ## Features
 
@@ -20,7 +23,8 @@ Status: experimental. Version 0.2.0. License: GPL-3.0-or-later.
 * Mean, median, minimum, and maximum depth, % of bases at chosen depths, and a pass rule (default
   ≥ 20x in ≥ 95% of bases) for each gene, exon, and extra BED region.
 * Low-coverage segments with exon numbers and HGVS c. positions on the MANE transcript.
-* Any number of samples in one run, with summaries across samples and sample-by-gene matrices.
+* Any number of samples in one run. With two or more samples, the workbook gives the mean of each
+  value across samples by default; each sample's own values and sample-by-gene matrices are optional.
 * An input check that flags files already filtered by MAPQ, binned base qualities, unmarked
   duplicates, and lossy CRAM.
 * Optional: % of each target inside the capture design BED, depth before the MAPQ filter (shows
@@ -33,10 +37,10 @@ Download the file for your system from the
 
 | System | File |
 |---|---|
-| Windows, x64 | `GeneCov_v0.2.0_windows_x64.exe` |
-| Windows, ARM64 | `GeneCov_v0.2.0_windows_arm64.exe` |
-| macOS, Apple Silicon | `GeneCov_v0.2.0_macos_arm64.app.zip` |
-| Linux, x64 (command line) | `GeneCov_v0.2.0_linux_x64` |
+| Windows, x64 | `GeneCov_v0.3.0_windows_x64.exe` |
+| Windows, ARM64 | `GeneCov_v0.3.0_windows_arm64.exe` |
+| macOS, Apple Silicon | `GeneCov_v0.3.0_macos_arm64.app.zip` |
+| Linux, x64 (command line) | `GeneCov_v0.3.0_linux_x64` |
 
 The programs are not code-signed, so each system warns at the first start. Windows: select
 "More info", then "Run anyway". macOS: open the app once, then select **Open Anyway** in System
@@ -123,9 +127,14 @@ given, adds the statistics, exon numbers, and HGVS positions, and checks the inp
 | Low coverage | Each run of bases below the pass depth, with exon and HGVS position. |
 | Regions | One row per sample and BED region. |
 | … all samples | With several samples: the mean of each statistic, the lowest sample, and the samples passing. |
-| Matrix | Gene by sample: % at the pass depth and mean depth. Optional exon and region matrices. |
+| Matrix | Gene by sample: % at the pass depth and mean depth (with values for each sample). Optional exon and region matrices. |
 | Input QC | Read counts, MAPQ and base-quality checks, and warnings for each file. |
 | Gene lookup, Settings | How each gene was found, and every setting of the run. |
+
+With one sample, the workbook holds that sample's values. With two or more samples, it holds by
+default only the summaries across samples (the "all samples" sheets), with Input QC, Gene lookup,
+and Settings. Tick "Values for each sample" (`--per-sample`) to add the Genes, Exons, Low coverage,
+and Regions sheets for every sample and the gene-by-sample matrices.
 
 Optional columns: `% in capture` (with a capture BED), and `Mean depth, any MAPQ` with
 `% of depth with MAPQ < N` (option `--any-mapq`). A high share of low-MAPQ depth marks paralog
@@ -171,7 +180,9 @@ GeneCov depth was compared with `samtools depth` 1.25 at every target position
 |---|---|---|---|
 | Real exome BAM, 20 files, up to 42 option sets | 162 | 601,196,418 | 0 |
 | Real exome CRAM, 5 files | 72 | 267,198,408 | 0 |
+| CRAM with lossy read names, 1 file | 6 | 986,958 | 0 |
 | Random BAM and CRAM files, 100 seeds × 42 option sets | 8,400 | 18,062,856 | 0 |
+| Total | 8,640 | 887,444,640 | 0 |
 
 On one exome BAM with a panel of 1,491 genes, all gene, exon, and region statistics and all 535
 low-coverage segments equaled the values recomputed from `samtools depth` output. The BAM held
@@ -208,5 +219,6 @@ it under the terms of the GNU General Public License as published by the Free So
 either version 3 of the License, or (at your option) any later version. See `LICENSE`, and
 `THIRD_PARTY_NOTICES.md` for the components and data it includes.
 
-GeneCov is for research use and is not a diagnostic device. Report problems in the Issues of the
-repository.
+GeneCov is for research use and is not a diagnostic device. Report problems and questions in the
+[Issues](https://github.com/oumarkme/GeneCov/issues) of the repository. Project page:
+<https://oumarkme.github.io/GeneCov/>.

@@ -47,6 +47,9 @@ Summary:
   --any-mapq              also count depth with no MAPQ filter (other filters unchanged): adds the
                           mean depth at any MAPQ and the % of it removed by --min-mapq, which is
                           high in paralogous or pseudogene regions; takes about a third longer
+  --per-sample            with several samples, also write each sample's own values (Genes, Exons,
+                          Low coverage, and Regions sheets, and sample-by-gene matrices); by
+                          default only the summaries across samples are written
   --matrices              also write sample-by-exon and sample-by-region tables of mean depth
                           and % of bases at the pass depth
 
@@ -122,6 +125,7 @@ fn cmd_run(args: &[String]) -> Result<(), String> {
             pct: 95.0,
         },
         matrices: false,
+        per_sample: false,
         capture: None,
         any_mapq: false,
         threads: default_threads(),
@@ -179,6 +183,7 @@ fn cmd_run(args: &[String]) -> Result<(), String> {
             "--pass-depth" => s.pass.depth = number(&value(args, &mut i)?, "--pass-depth")?,
             "--pass-pct" => s.pass.pct = number(&value(args, &mut i)?, "--pass-pct")?,
             "--matrices" => s.matrices = true,
+            "--per-sample" => s.per_sample = true,
             "--capture" => s.capture = Some(value(args, &mut i)?.into()),
             "--any-mapq" => s.any_mapq = true,
             "-o" | "--output" => output = value(args, &mut i)?.into(),

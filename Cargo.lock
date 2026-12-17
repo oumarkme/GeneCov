@@ -269,7 +269,7 @@ dependencies = [
 
 [[package]]
 name = "genecov"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "genecov_core",
  "open",
@@ -280,7 +280,7 @@ dependencies = [
 
 [[package]]
 name = "genecov_core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "flate2",
  "noodles",

@@ -179,7 +179,8 @@
       <h3>Depth summary</h3>
       <div class="row"><span style="width:140px">Thresholds (x)</span><input type="text" id="thresholds" value="1, 10, 20, 30, 50, 100" style="width:220px"></div>
       <div class="row" style="margin-top:8px"><span>Pass when</span><input type="number" id="pass_pct" value="95" min="0" max="100" step="any"><span>% of bases have at least</span><input type="number" id="pass_depth" value="20" min="0"><span>reads</span></div>
-      <p class="hint">With several samples, the summary sheets give the mean of each value across samples and the lowest sample.</p>
+      <p class="hint">With several samples, the workbook gives summaries across samples: the mean of each value and the lowest sample.</p>
+      <label style="display:block;margin-top:8px"><input type="checkbox" id="per_sample"> Values for each sample: also write every sample's own rows (Genes, Exons, Low coverage, Regions) and the gene-by-sample matrices</label>
       <label style="display:block;margin-top:8px"><input type="checkbox" id="matrices"> Exon and region matrices: one row per exon or BED region, one column per sample, with mean depth and % of bases at the pass depth</label>
       <div class="row" style="margin-top:8px"><span>Threads</span><input type="number" id="threads" min="1"><span class="hint" id="cpuHint"></span></div>
     </div>
@@ -232,7 +233,7 @@ const fmt = (v, d = 1) => v == null ? '' : Number(v).toFixed(d);
 
 const TEXT = ['files', 'reference', 'genes', 'gtf', 'bed', 'capture', 'pad', 'min_mapq', 'min_bq', 'thresholds',
   'pass_pct', 'pass_depth', 'threads', 'out_dir', 'out_name'];
-const BOOL = ['use_bed', 'use_capture', 'overlap', 'exclude_dup', 'exclude_supp', 'deletions', 'matrices', 'any_mapq'];
+const BOOL = ['use_bed', 'use_capture', 'overlap', 'exclude_dup', 'exclude_supp', 'deletions', 'matrices', 'per_sample', 'any_mapq'];
 const RADIO = ['annotation', 'mode', 'transcripts', 'format'];
 
 function form() {

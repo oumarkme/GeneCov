@@ -45,6 +45,9 @@ pub struct Job {
     pub pass: PassRule,
     /// Also write sample-by-exon and sample-by-region matrices (mean depth, % at pass depth).
     pub matrices: bool,
+    /// With several samples, also write each sample's own values (per-sample sheets and the
+    /// sample-by-gene matrices); otherwise only the summaries across samples.
+    pub per_sample: bool,
     /// Capture design: % of each target inside it.
     pub capture: Option<crate::capture::Capture>,
     /// Also count depth with no MAPQ filter (other filters unchanged), to show how much depth
